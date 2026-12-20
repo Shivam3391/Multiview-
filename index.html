@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="hi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MultiView YouTube</title>
+<style>
+  :root{--bg:#0f0f10;--card:#1b1b1e;--line:#2c2c31;--txt:#f1f1f1;--mut:#9a9aa3;--red:#ff3b30}
+  *{box-sizing:border-box}
+  html,body{height:100%;margin:0;background:var(--bg);color:var(--txt);font:14px/1.4 system-ui,Segoe UI,Roboto,sans-serif}
+  body{display:flex;flex-direction:column}
+  header{padding:8px;border-bottom:1px solid var(--line);display:flex;flex-wrap:wrap;gap:6px;align-items:center;background:#141416}
+  header h1{font-size:15px;margin:0 8px 0 4px;white-space:nowrap}
+  header h1 span{color:var(--red)}
+  input,select,button{font:inherit;color:var(--txt);background:var(--card);border:1px solid var(--line);border-radius:8px;padding:7px 10px}
+  input{flex:1 1 220px;min-width:140px}
+  button{cursor:pointer}
+  button:hover{border-color:#555}
+  button.primary{background:var(--red);border-color:var(--red);font-weight:600}
+  .sep{width:1px;height:22px;background:var(--line);margin:0 2px}
+  #grid{flex:1;display:grid;gap:6px;padding:6px;min-height:0;overflow:auto;
+        grid-template-columns:repeat(var(--cols,2),minmax(0,1fr));grid-auto-rows:var(--rowh,minmax(200px,1fr))}
+  .tile{background:#000;border:1px solid var(--line);border-radius:10px;display:flex;flex-direction:column;overflow:hidden;min-height:180px}
+  .bar{display:flex;align-items:center;gap:4px;padding:3px 6px;background:var(--card);font-size:12px}
+  .bar b{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}
+  .bar button{padding:2px 7px;font-size:12px}
+  .tile iframe{flex:1;width:100%;border:0;min-height:0}
+  #empty{grid-column:1/-1;margin:auto;text-align:center;color:var(--mut);max-width:520px;padding:20px}
+  #empty code{background:var(--card);padding:1px 5px;border-radius:4px}
+  #msg{color:#ffb4ae;font-size:12px;width:100%;display:none}
+  details{width:100%;color:var(--mut);font-size:12px}
+  details summary{cursor:pointer}
+</style>
+</head>
+<body>
+<header>
+  <h1><span>▶</span> MultiView <small id="ready" style="color:#9a9aa3;font-weight:400">(JS band hai ❌)</small></h1>
+  <noscript><div style="color:#ffb4ae;width:100%">JavaScript band hai. Is browser me JS on karo ya Chrome/Firefox me kholo.</div></noscript>
+  <input id="url" placeholder="Channel ID (UC...), video / live / playlist link" autocomplete="off">
+  <select id="mode" title="Type">
+    <option value="auto">Auto</option>
+    <option value="uploads">Channel – latest uploads</option>
+    <option value="live">Channel – live stream</option>
+  </select>
+  <button class="primary" id="add">Add</button>
+  <span class="sep"></span>
+  <select id="layout" title="Layout">
+    <option value="0">Auto grid</option>
+    <option value="1">1 column</option>
+    <option value="2">2 columns</option>
+    <option value="3">3 columns</option>
+    <option value="4">4 columns</option>
+  </select>
+  <button id="playAll">▶ All</button>
+  <button id="pauseAll">⏸ All</button>
+  <button id="muteAll">🔇 All</button>
+  <button id="unmuteAll">🔊 All</button>
+  <button id="clearAll">🗑 Clear</button>
+  <div id="msg"></div>
+  <details>
+    <summary>Channel ID kaise milega?</summary>
+    Apna channel: YouTube Studio → Settings → Channel → Advanced settings → "Channel ID" (UC se shuru hota hai).
+    Dusre channel: uska koi video kholo → channel page → Share → "Copy channel ID". Seedha <code>youtube.com/channel/UC...</code> link bhi paste kar sakte ho.
+    @handle link se ID nahi nikal sakta (YouTube API key chahiye), isliye ID ya video link use karo.
+  </details>
+</header>
+<main id="grid"></main>
+
+<script>
+(function(){
+  const KEY='mv_tiles_v1', LKEY='mv_layout_v1';
+  const $=id=>document.getElementById(id);
+  let tiles=[];
+  try{tiles=JSON.parse(localStorage.getItem(KEY)||'[]')}catch(e){}
+  try{$('layout').value=localStorage.getItem(LKEY)||'0'}catch(e){}
+
+  const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(tiles))}catch(e){}};
+  const msg=t=>{const m=$('msg');m.textContent=t||'';m.style.display=t?'block':'none'};
+
+  function parse(text,mode){
+    text=text.trim(); if(!text) return null;
+    let m;
+    // playlist
+    if((m=text.match(/[?&]list=([\w-]+)/)) && !/UU[\w-]{22}/.test('')) return {kind:'playlist',id:m[1],label:'Playlist'};
+    // channel id
+    if((m=text.match(/UC[\w-]{22}/))){
+      const id=m[0];
+      return {kind:mode==='live'?'live':'uploads',id,label:(mode==='live'?'Live · ':'Channel · ')+id.slice(0,8)+'…'};
+    }
+    // video id forms
+    if((m=text.match(/(?:v=|youtu\.be\/|\/live\/|\/shorts\/|\/embed\/)([\w-]{11})/))||(m=text.match(/^([\w-]{11})$/)))
+      return {kind:'video',id:m[1],label:'Video · '+m[1]};
+    if((m=text.match(/youtube\.com\/((?:@|c\/|user\/)[^\/?#\s]+)/i))||(m=text.match(/^(@[\w.\-]+)$/)))
+      return {kind:'resolve',path:m[1].replace(/^c\/|^user\//i,m[1].startsWith('@')?'':'$&'),mode:mode,label:m[1]};
+    throw new Error('Ye link samajh nahi aaya: "'+text.slice(0,60)+'". Channel ID (UC...), video, live ya playlist link daalo.');
+  }
+
+  function src(t){
+    const base='https://www.youtube.com/embed/';
+    const q='autoplay=1&mute=1&playsinline=1&enablejsapi=1&rel=0';
+    if(t.kind==='video') return base+t.id+'?'+q;
+    if(t.kind==='playlist') return base+'videoseries?list='+t.id+'&'+q;
+    if(t.kind==='uploads') return base+'videoseries?list=UU'+t.id.slice(2)+'&'+q;
+    if(t.kind==='live') return base+'live_stream?channel='+t.id+'&'+q;
+  }
+
+  function cmd(frame,func,args){
+    try{frame.contentWindow.postMessage(JSON.stringify({event:'command',func:func,args:args||''}),'*')}catch(e){}
+  }
+
+  function applyLayout(){
+    const g=$('grid'), n=tiles.length, v=+$('layout').value;
+    let cols=v||(n<=1?1:n<=4?2:n<=9?3:4);
+    if(innerWidth<600&&!v) cols=n<=1?1:2;
+    g.style.setProperty('--cols',cols);
+    const rows=Math.ceil(n/cols)||1;
+    // fit rows to screen if few, otherwise scroll
+    g.style.setProperty('--rowh',rows<=3?'minmax(180px,1fr)':'minmax(240px,1fr)');
+  }
+
+  function render(){
+    const g=$('grid'); g.innerHTML='';
+    if(!tiles.length){
+      g.innerHTML='<div id="empty"><h2>Apne saare channels ek saath dekho</h2>Upar box me channel ID (<code>UC...</code>) ya video / live / playlist link daalo aur <b>Add</b> dabao. Har channel ek tile me chalega. Tiles automatically save rehte hai.</div>';
+      applyLayout(); return;
+    }
+    tiles.forEach((t,i)=>{
+      const d=document.createElement('div'); d.className='tile';
+      d.innerHTML='<div class="bar"><b></b><button data-a="mute">🔇</button><button data-a="unmute">🔊</button><button data-a="up">◀</button><button data-a="down">▶</button><button data-a="rm">✕</button></div>';
+      d.querySelector('b').textContent=t.label;
+      const f=document.createElement('iframe');
+      f.src=src(t);
+      f.allow='autoplay; encrypted-media; picture-in-picture; fullscreen';
+      f.allowFullscreen=true;
+      f.referrerPolicy='strict-origin-when-cross-origin';
+      f.title=t.label;
+      d.appendChild(f);
+      d.querySelector('.bar').addEventListener('click',e=>{
+        const a=e.target.dataset.a; if(!a) return;
+        if(a==='mute') cmd(f,'mute');
+        else if(a==='unmute'){cmd(f,'unMute');cmd(f,'setVolume',[100])}
+        else if(a==='rm'){tiles.splice(i,1);save();render()}
+        else if(a==='up'&&i>0){[tiles[i-1],tiles[i]]=[tiles[i],tiles[i-1]];save();render()}
+        else if(a==='down'&&i<tiles.length-1){[tiles[i+1],tiles[i]]=[tiles[i],tiles[i+1]];save();render()}
+      });
+      g.appendChild(d);
+    });
+    applyLayout();
+  }
+
+  function all(fn){document.querySelectorAll('.tile iframe').forEach(f=>fn(f))}
+
+  async function resolveChannel(path){
+    const target='https://www.youtube.com/'+path;
+    const proxies=[
+      u=>'https://api.allorigins.win/raw?url='+encodeURIComponent(u),
+      u=>'https://corsproxy.io/?'+encodeURIComponent(u),
+      u=>'https://api.codetabs.com/v1/proxy?quest='+encodeURIComponent(u)
+    ];
+    for(const px of proxies){
+      try{
+        const r=await fetch(px(target));
+        if(!r.ok) continue;
+        const h=await r.text();
+        const m=h.match(/"channelId":"(UC[\w-]{22})"/)||h.match(/channel_id=(UC[\w-]{22})/)||h.match(/youtube\.com\/channel\/(UC[\w-]{22})/);
+        if(m) return m[1];
+      }catch(e){}
+    }
+    return null;
+  }
+
+  async function add(){
+    msg('');
+    try{
+      let t=parse($('url').value,$('mode').value);
+      if(!t){msg('Pehle box me channel ID ya link paste karo.');return}
+      if(t.kind==='resolve'){
+        msg('Channel ID dhoondh raha hu…');
+        const id=await resolveChannel(t.path);
+        if(!id){msg('Is naam se channel ID nahi mil paayi. Channel ID (UC...) ya us channel ka koi video link daalo.');return}
+        t={kind:t.mode==='live'?'live':'uploads',id:id,label:(t.mode==='live'?'Live · ':'')+t.label};
+        msg('');
+      }
+      tiles.push(t); save(); render(); $('url').value='';
+    }catch(e){msg(e.message)}
+  }
+
+  $('add').onclick=add;
+  $('url').addEventListener('keydown',e=>{if(e.key==='Enter')add()});
+  $('layout').onchange=()=>{try{localStorage.setItem(LKEY,$('layout').value)}catch(e){};applyLayout()};
+  $('playAll').onclick=()=>all(f=>cmd(f,'playVideo'));
+  $('pauseAll').onclick=()=>all(f=>cmd(f,'pauseVideo'));
+  $('muteAll').onclick=()=>all(f=>cmd(f,'mute'));
+  $('unmuteAll').onclick=()=>all(f=>{cmd(f,'unMute');cmd(f,'setVolume',[100])});
+  $('clearAll').onclick=()=>{if(tiles.length&&confirm('Saare tiles hata du?')){tiles=[];save();render()}};
+  addEventListener('resize',applyLayout);
+
+  $('ready').textContent='✓ ready';
+  render();
+})();
+</script>
+</body>
+</html>
